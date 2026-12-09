@@ -9,7 +9,8 @@ GoSSLyze needs **SSLyze 7.0.x**, either as the frozen Windows executable or as a
   declared as supported). pip refuses to install it on older Python versions.
 
 Call `gosslyze.CheckVersion()` once before scanning. It runs `--help` and returns an error if the installed SSLyze
-version is not compatible, so a scan does not run just to fail while parsing its result.
+version is not compatible, so a scan does not run just to fail while parsing its result. `gosslyze.Version()` returns the
+installed version without checking it.
 
 # Sample use
 GoSSLyze can be used on Windows and Linux, but it has to be initialized a bit differently.
