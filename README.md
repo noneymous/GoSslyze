@@ -1,11 +1,11 @@
 # GoSSLyze
-Go wrapper for the SSLyze security scanning tool. Supports SSLyze 6.3.x only (latest release), output of other versions is rejected in order to ensure results are parsed correctly.
+Go wrapper for the SSLyze security scanning tool. Supports SSLyze 7.0.x only (latest release), output of other versions is rejected in order to ensure results are parsed correctly.
 
 
 # Requirements
-GoSSLyze needs **SSLyze 6.3.x**, either as the frozen Windows executable or as a Python package.
+GoSSLyze needs **SSLyze 7.0.x**, either as the frozen Windows executable or as a Python package.
 * **Windows executable:** Bundles its own Python, nothing else has to be installed.
-* **Python package:** `pip install sslyze==6.3.1`. SSLyze 6.3 requires **Python 3.10 or newer** (3.10 to 3.14 are
+* **Python package:** `pip install sslyze==7.0.1`. SSLyze 7.0 requires **Python 3.11 or newer** (3.11 to 3.15 are
   declared as supported). pip refuses to install it on older Python versions.
 
 Call `gosslyze.CheckVersion()` once before scanning. It runs `--help` and returns an error if the installed SSLyze
@@ -25,7 +25,7 @@ func sample(){
 		command = "./bin/sslyze.exe" // Use Windows binary
 		args = []string{}
 	} else {
-		command = "python3" // Use SSLyze as a Python module, Python 3.10 or newer
+		command = "python3" // Use SSLyze as a Python module, Python 3.11 or newer
 		args = []string{"-m", "sslyze"}
 	}
 
@@ -60,9 +60,10 @@ func sample(){
 	s.WithCertInfo()       // Validate certificate
 	s.WithSni("localhost") // Specify the hostname to connect to using sni.
 	s.WithEarlyData()
-	s.WithEllipticCurves()
-	s.WithMozillaConfig("intermediate")  // Specify the recommended Mozilla's config to be check against
-	// s.WithCustomTlsConfig("tls_config.json") // Alternatively, check against a custom config (not combinable with Mozilla's)
+	s.WithSupportedGroups() // Includes post-quantum/hybrid key exchange groups
+	s.WithEch()             // Check for Encrypted Client Hello support
+	s.WithTlsConfig("intermediate")  // Specify the recommended TLSRef config to be check against
+	// s.WithCustomTlsConfig("tls_config.json") // Alternatively, check against a custom config (not combinable with TLSRef's)
 	s.WithQuiet()          // Does not output anything to stdout; useful when using --json_out.
 
 	// Launch

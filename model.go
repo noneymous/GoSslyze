@@ -18,7 +18,7 @@ type HostResult struct {
 	Version               string              `json:"sslyze_version"`
 	DateScansCompleted    UtcTime             `json:"date_scans_completed"`
 	DateScansStarted      UtcTime             `json:"date_scans_started"`
-	ComplianceTestDetails string              // Details of Mozilla's recommended config check
+	ComplianceTestDetails string              // Details of TLSRef's recommended config check
 }
 
 // ConnectivityError contains server errors
@@ -86,9 +86,10 @@ type StandardErrorStatus struct {
 }
 
 type CommandResults struct {
-	IsCompliant    bool            // Check if compliant against Mozilla's recommended config
-	CertInfo       *CertInfo       `json:"certificate_info"`
-	EllipticCurves *EllipticCurves `json:"elliptic_curves"`
+	IsCompliant          *bool                 // Compliant against TLSRef's recommended config, nil if the check was not performed
+	CertInfo             *CertInfo             `json:"certificate_info"`
+	SupportedGroups      *SupportedGroups      `json:"supported_groups"`
+	EncryptedClientHello *EncryptedClientHello `json:"encrypted_client_hello"`
 
 	Heartbleed *struct {
 		StandardErrorStatus
@@ -269,22 +270,45 @@ type OscpResponse struct {
 	SerialNumber      big.Int `json:"serial_number"`
 }
 
-// Elliptic Curves
+// Supported Groups
 
-type EllipticCurves struct {
+// SupportedGroups holds the result of the supported groups scan command.
+type SupportedGroups struct {
 	StandardErrorStatus
-	Result *EllipticCurveResult `json:"result"`
+	Result *SupportedGroupsResult `json:"result"`
 }
 
-type EllipticCurveResult struct {
-	SupportedCurves        []Curve `json:"supported_curves"`
-	RejectedCurves         []Curve `json:"rejected_curves"`
-	SupportEcdhKeyExchange bool    `json:"supports_ecdh_key_exchange"`
+// SupportedGroupsResult lists the key exchange groups accepted and rejected by the server. The elliptic curve lists are
+// nil if the server has no ECDH cipher suites. The post-quantum lists are nil if the server does not support TLS 1.3.
+type SupportedGroupsResult struct {
+	SupportedEllipticCurveGroups     []string `json:"supported_elliptic_curve_groups"`
+	RejectedEllipticCurveGroups      []string `json:"rejected_elliptic_curve_groups"`
+	SupportsEllipticCurveKeyExchange bool     `json:"supports_elliptic_curve_key_exchange"`
+	SupportedFiniteFieldDhGroups     []string `json:"supported_finite_field_dh_groups"`
+	RejectedFiniteFieldDhGroups      []string `json:"rejected_finite_field_dh_groups"`
+	SupportedPostQuantumGroups       []string `json:"supported_post_quantum_groups"`
+	RejectedPostQuantumGroups        []string `json:"rejected_post_quantum_groups"`
+	SupportsPostQuantumKeyExchange   bool     `json:"supports_post_quantum_key_exchange"`
 }
 
-type Curve struct {
-	Name       string `json:"name"`
-	OpenSslNid int    `json:"openssl_nid"`
+// Encrypted Client Hello
+
+// EncryptedClientHello holds the result of the Encrypted Client Hello scan command.
+type EncryptedClientHello struct {
+	StandardErrorStatus
+	Result *EncryptedClientHelloResult `json:"result"`
+}
+
+// EncryptedClientHelloResult describes the ECH support of the server. IsEchSupported is nil if ECH could not be tested,
+// because DNS does not advertise it.
+type EncryptedClientHelloResult struct {
+	IsEchSupported       *bool  `json:"is_ech_supported"`
+	EchInnerSni          string `json:"ech_inner_sni"`            // Empty if ECH is not supported
+	EchOuterSni          string `json:"ech_outer_sni"`            // Empty if ECH is not supported
+	EchConfigListFromDns string `json:"ech_config_list_from_dns"` // Base64 encoded, empty if DNS does not advertise ECH
+	IsEchConfigMalformed bool   `json:"is_ech_config_malformed"`
+	IsEchConfigOutdated  bool   `json:"is_ech_config_outdated"`
+	IsGreaseSupported    bool   `json:"is_grease_supported"`
 }
 
 // Cipher Suites
@@ -462,8 +486,9 @@ func (c *AcceptedCipher) UnmarshalJSON(data []byte) error {
 // Session renegotiation & resumption
 
 type Renegotiation struct {
-	VulnerableToClientRenegotiation bool `json:"is_vulnerable_to_client_renegotiation_dos"`
-	SupportsSecureRenegotiation     bool `json:"supports_secure_renegotiation"`
+	VulnerableToClientRenegotiation  bool `json:"is_vulnerable_to_client_renegotiation_dos"`
+	SupportsSecureRenegotiation      bool `json:"supports_secure_renegotiation"`
+	ClientRenegotiationsSuccessCount int  `json:"client_renegotiations_success_count"`
 }
 
 type Resumption struct {

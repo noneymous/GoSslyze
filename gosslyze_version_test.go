@@ -13,13 +13,13 @@ func TestParseVersion(t *testing.T) {
 	}{
 		{
 			name:            "Help message",
-			msgHelp:         "usage: sslyze [-h]\n\nSSLyze version 6.3.1\n\npositional arguments:\n  target\n",
-			expectedVersion: "6.3.1",
+			msgHelp:         "usage: sslyze [-h]\n\nSSLyze version 7.0.1\n\npositional arguments:\n  target\n",
+			expectedVersion: "7.0.1",
 		},
 		{
 			name:            "Version at the end without line break",
-			msgHelp:         "SSLyze version 6.3.1",
-			expectedVersion: "6.3.1",
+			msgHelp:         "SSLyze version 7.0.1",
+			expectedVersion: "7.0.1",
 		},
 		{
 			name:    "No version",

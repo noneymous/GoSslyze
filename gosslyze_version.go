@@ -33,7 +33,7 @@ func CheckVersion(sslyzePath string, sslyzeArgs ...string) error {
 	return verifyVersion(version)
 }
 
-// parseVersion extracts the SSLyze version from the help message, which contains a line like 'SSLyze version 6.3.1'.
+// parseVersion extracts the SSLyze version from the help message, which contains a line like 'SSLyze version 7.0.1'.
 func parseVersion(msgHelp string) (string, error) {
 
 	// Locate the version in the help message

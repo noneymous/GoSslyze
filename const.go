@@ -1,15 +1,15 @@
 package gosslyze
 
 // SupportedSslyzeVersion is the major and minor version of SSLyze, whose output this wrapper can parse.
-const SupportedSslyzeVersion = "6.3"
+const SupportedSslyzeVersion = "7.0"
 
 // Constants to compare enums and strings against
 
 const (
 	CommandErrorReasonBugInSslyze             = "BUG_IN_SSLYZE"
-	CommandErrorReasonClientCertificateNeeded = "CLIENT_CERTIFICATE_NEEDED "
-	CommandErrorReasonConnectivityIssue       = "CONNECTIVITY_ISSUE "
-	CommandErrorReasonWrongUsage              = "WRONG_USAGE "
+	CommandErrorReasonClientCertificateNeeded = "CLIENT_CERTIFICATE_NEEDED"
+	CommandErrorReasonConnectivityIssue       = "CONNECTIVITY_ISSUE"
+	CommandErrorReasonWrongUsage              = "WRONG_USAGE"
 )
 
 const (
@@ -80,10 +80,10 @@ const (
 )
 
 const (
-	TicketResumptionSuccess            = "SUCCEEDED"
-	TicketResumptionTicketNotAssigned  = "FAILED_TICKET_NOT_ASSIGNED"
-	TicketResumptionTicketIgnored      = "FAILED_TICKED_IGNORED"
-	TicketResumptionOnlyTls13Supported = "FAILED_ONLY_TLS_1_3_SUPPORTED"
+	ResumptionFullySupported     = "FULLY_SUPPORTED"
+	ResumptionPartiallySupported = "PARTIALLY_SUPPORTED"
+	ResumptionNotSupported       = "NOT_SUPPORTED"
+	ResumptionServerIsTls13Only  = "SERVER_IS_TLS_1_3_ONLY"
 )
 
 const (
