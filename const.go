@@ -77,6 +77,12 @@ const (
 	EphemeralKeyCurveTypeSecp521R1  = 716
 	EphemeralKeyCurveTypeX25519     = 1034
 	EphemeralKeyCurveTypeX448       = 1035
+
+	// Added by SSLyze 7, TLS 1.3 variants of the Brainpool curves (RFC8734) and ShangMi curve SM2
+	EphemeralKeyCurveTypeBrainpoolP256R1Tls13 = 1285
+	EphemeralKeyCurveTypeBrainpoolP384R1Tls13 = 1286
+	EphemeralKeyCurveTypeBrainpoolP512R1Tls13 = 1287
+	EphemeralKeyCurveTypeCurveSm2             = 1172
 )
 
 const (
