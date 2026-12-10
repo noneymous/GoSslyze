@@ -2,23 +2,36 @@ package gosslyze
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// versionTimeout limits how long SSLyze may take to print its help message.
+var versionTimeout = 30 * time.Second
 
 // Version executes SSLyze with '--help' and returns its version, without checking whether it is supported by this
 // wrapper. The command is given the same way as to NewScanner, e.g. the path of the SSLyze executable or the Python
-// interpreter with the arguments '-m' and 'sslyze'.
+// interpreter with the arguments '-m' and 'sslyze'. The execution is aborted after 30 seconds.
 func Version(sslyzePath string, sslyzeArgs ...string) (string, error) {
 
-	// Execute SSLyze to retrieve the help message, which contains the version
+	// Execute SSLyze to retrieve the help message, which contains the version. The wait delay makes sure the call
+	// returns even if a child process of the killed command (e.g. of a packaged executable) keeps the output open.
+	ctx, cancel := context.WithTimeout(context.Background(), versionTimeout)
+	defer cancel()
 	var stdout, stderr bytes.Buffer
 	args := append(append([]string{}, sslyzeArgs...), "--help")
-	cmd := exec.Command(sslyzePath, args...)
+	cmd := exec.CommandContext(ctx, sslyzePath, args...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second
 	errCmd := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", fmt.Errorf("could not execute '%s %v': timed out after %s", sslyzePath, args, versionTimeout)
+	}
 	if errCmd != nil {
 		return "", fmt.Errorf("could not execute '%s %v': %w: %s", sslyzePath, args, errCmd, stderr.String())
 	}

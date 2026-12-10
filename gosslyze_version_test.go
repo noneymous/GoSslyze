@@ -3,7 +3,9 @@ package gosslyze
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestHelperHelpMessage is not a real test. It is executed as a fake SSLyze command by TestVersion and prints the help
@@ -14,6 +16,11 @@ func TestHelperHelpMessage(t *testing.T) {
 	msgHelp, isHelper := os.LookupEnv("GOSSLYZE_TEST_HELP_MESSAGE")
 	if !isHelper {
 		return
+	}
+
+	// Hang instead of answering if the calling test checks the timeout
+	if os.Getenv("GOSSLYZE_TEST_HELP_HANG") != "" {
+		time.Sleep(time.Minute)
 	}
 
 	// Print the help message and exit before the test framework reports anything
@@ -112,5 +119,31 @@ func TestVerifyVersion(t *testing.T) {
 				t.Errorf("verifyVersion(%q) error = %v, wantErr %v", tt.version, errVerify, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestVersion_Timeout verifies that a command that does not answer in time is aborted with a timeout error.
+func TestVersion_Timeout(t *testing.T) {
+
+	// Let the test binary act as hanging SSLyze command
+	t.Setenv("GOSSLYZE_TEST_HELP_MESSAGE", "SSLyze version 7.0.1")
+	t.Setenv("GOSSLYZE_TEST_HELP_HANG", "1")
+
+	// Shorten the timeout for this test and restore it afterward
+	defaultTimeout := versionTimeout
+	versionTimeout = 500 * time.Millisecond
+	defer func() { versionTimeout = defaultTimeout }()
+
+	// Retrieve the version, which must return quickly instead of waiting for the command
+	start := time.Now()
+	version, errVersion := Version(os.Args[0], "-test.run=^TestHelperHelpMessage$", "--")
+	if errVersion == nil || !strings.Contains(errVersion.Error(), "timed out") {
+		t.Errorf("Version() error = '%v', want = timeout error", errVersion)
+	}
+	if version != "" {
+		t.Errorf("version = %q, want empty string", version)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("Version() returned after %s, want = shortly after the timeout", elapsed)
 	}
 }
