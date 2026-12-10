@@ -14,10 +14,9 @@ import (
 var ErrContextExpired = errors.New("SSLyze scan context expired")
 
 type Scanner struct {
-	ctx    context.Context // Context
-	path   string          // Binary path
-	args   []string        // Args for SSLyze
-	Result HostResult      // Scan result
+	ctx  context.Context // Context
+	path string          // Binary path
+	args []string        // Args for SSLyze
 }
 
 // NewScanner is the constructor for SSLyze wrapper
