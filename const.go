@@ -1,12 +1,17 @@
 package gosslyze
 
+// SupportedSslyzeVersion is the major and minor version of SSLyze, whose output this wrapper can parse.
+// Fall back to an earlier commit if you want to support an older version of SSLyze. Multi-version
+// compatibility is not supported due to the complexity of the topic and the frequent changes.
+const SupportedSslyzeVersion = "7.0"
+
 // Constants to compare enums and strings against
 
 const (
 	CommandErrorReasonBugInSslyze             = "BUG_IN_SSLYZE"
-	CommandErrorReasonClientCertificateNeeded = "CLIENT_CERTIFICATE_NEEDED "
-	CommandErrorReasonConnectivityIssue       = "CONNECTIVITY_ISSUE "
-	CommandErrorReasonWrongUsage              = "WRONG_USAGE "
+	CommandErrorReasonClientCertificateNeeded = "CLIENT_CERTIFICATE_NEEDED"
+	CommandErrorReasonConnectivityIssue       = "CONNECTIVITY_ISSUE"
+	CommandErrorReasonWrongUsage              = "WRONG_USAGE"
 )
 
 const (
@@ -60,6 +65,11 @@ const (
 	EphemeralKeyCurveTypeSecp224R1 = 713
 	EphemeralKeyCurveTypeSecp256K1 = 714
 
+	// RFC7027
+	EphemeralKeyCurveTypeBrainpoolP256R1 = 927
+	EphemeralKeyCurveTypeBrainpoolP384R1 = 931
+	EphemeralKeyCurveTypeBrainpoolP512R1 = 933
+
 	// RFC8422 (current)
 	EphemeralKeyCurveTypeSecp192R1  = 409
 	EphemeralKeyCurveTypePrime192V1 = 409 // Intentional duplicate of SECP192R1
@@ -69,13 +79,19 @@ const (
 	EphemeralKeyCurveTypeSecp521R1  = 716
 	EphemeralKeyCurveTypeX25519     = 1034
 	EphemeralKeyCurveTypeX448       = 1035
+
+	// Added by SSLyze 7, TLS 1.3 variants of the Brainpool curves (RFC8734) and ShangMi curve SM2
+	EphemeralKeyCurveTypeBrainpoolP256R1Tls13 = 1285
+	EphemeralKeyCurveTypeBrainpoolP384R1Tls13 = 1286
+	EphemeralKeyCurveTypeBrainpoolP512R1Tls13 = 1287
+	EphemeralKeyCurveTypeCurveSm2             = 1172
 )
 
 const (
-	TicketResumptionSuccess            = "SUCCEEDED"
-	TicketResumptionTicketNotAssigned  = "FAILED_TICKET_NOT_ASSIGNED"
-	TicketResumptionTicketIgnored      = "FAILED_TICKED_IGNORED"
-	TicketResumptionOnlyTls13Supported = "FAILED_ONLY_TLS_1_3_SUPPORTED"
+	ResumptionFullySupported     = "FULLY_SUPPORTED"
+	ResumptionPartiallySupported = "PARTIALLY_SUPPORTED"
+	ResumptionNotSupported       = "NOT_SUPPORTED"
+	ResumptionServerIsTls13Only  = "SERVER_IS_TLS_1_3_ONLY"
 )
 
 const (

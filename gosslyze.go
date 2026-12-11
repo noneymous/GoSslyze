@@ -14,10 +14,9 @@ import (
 var ErrContextExpired = errors.New("SSLyze scan context expired")
 
 type Scanner struct {
-	ctx    context.Context // Context
-	path   string          // Binary path
-	args   []string        // Args for SSLyze
-	Result HostResult      // Scan result
+	ctx  context.Context // Context
+	path string          // Binary path
+	args []string        // Args for SSLyze
 }
 
 // NewScanner is the constructor for SSLyze wrapper
@@ -174,11 +173,17 @@ func (s *Scanner) WithContext(ctx context.Context) {
 	s.ctx = ctx
 }
 
-// WithMozillaConfig adds a check for the server's TLS configurations against one of Mozilla's TLS
-// configuration. Available options are: "modern", "intermediate", "old" and "disable".
-// Set to "intermediate" per default. Pass "disable" to disable this check.
-func (s *Scanner) WithMozillaConfig(config string) {
-	s.args = append(s.args, fmt.Sprintf("--mozilla_config=%s", config))
+// WithTlsConfig adds a check for the server's TLS configurations against one of the TLS configurations recommended by
+// TLSRef (https://docs.tlsref.org/server-side-tls.html). Available options are: "modern", "intermediate" and
+// "disable". Set to "intermediate" per default. Pass "disable" to disable this check.
+func (s *Scanner) WithTlsConfig(config string) {
+	s.args = append(s.args, fmt.Sprintf("--tls_config=%s", config))
+}
+
+// WithCustomTlsConfig adds a check for the server's TLS configuration against a custom configuration, instead of one of
+// TLSRef's. The path must point to a JSON file following the TLSRef format. Cannot be combined with WithTlsConfig.
+func (s *Scanner) WithCustomTlsConfig(path string) {
+	s.args = append(s.args, fmt.Sprintf("--custom_tls_config=%s", path))
 }
 
 // UpdateTrustStores updates the default trust stores used by SSLyze. The latest stores will be downloaded from
@@ -273,9 +278,16 @@ func (s *Scanner) WithFallback() {
 	s.args = append(s.args, "--fallback")
 }
 
-// WithEllipticCurves test the server(s) for supported elliptic curves.
-func (s *Scanner) WithEllipticCurves() {
-	s.args = append(s.args, "--elliptic_curves")
+// WithSupportedGroups tests the server(s) for supported key exchange groups, including post-quantum/hybrid groups,
+// elliptic curve groups and finite field Diffie-Hellman groups.
+func (s *Scanner) WithSupportedGroups() {
+	s.args = append(s.args, "--supported_groups")
+}
+
+// WithEch tests the server(s) for Encrypted Client Hello (ECH) support, based on the ECHConfigList published in DNS
+// HTTPS/SVCB records.
+func (s *Scanner) WithEch() {
+	s.args = append(s.args, "--ech")
 }
 
 // WithResume tests the server(s) for session resumption support using session IDs and TLS session tickets (RFC 5077).
@@ -361,17 +373,17 @@ func Parse(jsonOut []byte, stdOut string) (*HostResult, error) {
 	// Try to parse the output data to internal structure
 	errUnmarshal := json.Unmarshal(jsonOut, result)
 
-	// Parse Mozilla's config check, this behavior can be removed once the check's results are recorded in the JSON output
-	startIdx := strings.Index(stdOut, "COMPLIANCE AGAINST MOZILLA TLS CONFIGURATION")
+	// Parse the TLS config check, this behavior can be removed once the check's results are recorded in the JSON output.
+	startIdx := strings.Index(stdOut, "COMPLIANCE AGAINST TLS CONFIGURATION")
 	if startIdx != -1 {
 		checkResult := stdOut[startIdx:]
 		result.ComplianceTestDetails = checkResult
 		for i, host := range result.Targets {
-			hostname := host.ServerLocation.Hostname
-			port := host.ServerLocation.Port
-			isCompliant := strings.Index(checkResult, fmt.Sprintf("%s:%d: FAILED", hostname, port)) == -1 && strings.
-				Index(checkResult, fmt.Sprintf("%s:%d: ERROR", hostname, port)) == -1
-			result.Targets[i].ScanResult.IsCompliant = isCompliant
+			result.Targets[i].ScanResult.IsCompliant = parseCompliance(
+				checkResult,
+				host.ServerLocation.Hostname,
+				host.ServerLocation.Port,
+			)
 		}
 	}
 
@@ -379,5 +391,35 @@ func Parse(jsonOut []byte, stdOut string) (*HostResult, error) {
 		fmt.Println(errUnmarshal)
 		return nil, errUnmarshal
 	}
+
+	// Refuse output of SSLyze versions this wrapper's data model was not built for
+	errVersion := verifyVersion(result.Version)
+	if errVersion != nil {
+		return nil, errVersion
+	}
 	return result, nil
+}
+
+// parseCompliance extracts the verdict of the TLS config check for a target from the compliance section of SSLyze's
+// output. It returns nil if the section contains no verdict for the target, e.g. because the check is disabled.
+func parseCompliance(checkResult string, hostname string, port int) *bool {
+
+	// Search the verdict line of the target, which looks like 'domain.tld:443: OK - Compliant.'
+	prefix := fmt.Sprintf("%s:%d: ", hostname, port)
+	for _, line := range strings.Split(checkResult, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+
+		// Translate the verdict. Errors during the check do not count as compliant.
+		verdict := strings.TrimPrefix(line, prefix)
+		isCompliant := strings.HasPrefix(verdict, "OK")
+		if isCompliant || strings.HasPrefix(verdict, "FAILED") || strings.HasPrefix(verdict, "ERROR") {
+			return &isCompliant
+		}
+	}
+
+	// Return nil as the target has no verdict
+	return nil
 }
