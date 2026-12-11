@@ -1,5 +1,7 @@
 # GoSSLyze
-Go wrapper for the SSLyze security scanning tool. Supports SSLyze 7.0.x only (latest release), output of other versions is rejected in order to ensure results are parsed correctly.
+Go wrapper for the SSLyze security scanning tool. Supports SSLyze 7.0.x only (latest release), 
+output of other versions is rejected in order to ensure results are parsed correctly.
+For compatibility with older SSLyze versions, use an older commit.
 
 
 # Requirements

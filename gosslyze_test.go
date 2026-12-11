@@ -51,7 +51,7 @@ func TestSample(t *testing.T) {
 	s.WithQuiet() // Does not output anything to stdout; useful when using --json_out.
 
 	// Launch
-	s.Run()
+	_, _ = s.Run()
 }
 
 // TestParseCompliance verifies that the verdict of a target is extracted from the TLS config check output.

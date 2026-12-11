@@ -1,6 +1,8 @@
 package gosslyze
 
 // SupportedSslyzeVersion is the major and minor version of SSLyze, whose output this wrapper can parse.
+// Fall back to an earlier commit if you want to support an older version of SSLyze. Multi-version
+// compatibility is not supported due to the complexity of the topic and the frequent changes.
 const SupportedSslyzeVersion = "7.0"
 
 // Constants to compare enums and strings against
