@@ -1,9 +1,10 @@
 package gosslyze
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 	"time"
 )
@@ -109,6 +110,8 @@ func TestVerifyVersion(t *testing.T) {
 		{name: "Previous minor release", version: "6.3.1", wantErr: true},
 		{name: "Prefix of another release", version: SupportedSslyzeVersion + "0.1", wantErr: true},
 		{name: "Empty version", version: "", wantErr: true},
+		{name: "empty-patch-number", version: "7.0.", wantErr: true},
+		{name: "unrecognized-patch", version: "7.0.invalid", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,16 +132,15 @@ func TestVersion_Timeout(t *testing.T) {
 	t.Setenv("GOSSLYZE_TEST_HELP_MESSAGE", "SSLyze version 7.0.1")
 	t.Setenv("GOSSLYZE_TEST_HELP_HANG", "1")
 
-	// Shorten the timeout for this test and restore it afterward
-	defaultTimeout := versionTimeout
-	versionTimeout = 500 * time.Millisecond
-	defer func() { versionTimeout = defaultTimeout }()
+	// Use a short deadline without changing the production default
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
 
-	// Retrieve the version, which must return quickly instead of waiting for the command
+	// Verify the hanging command returns the original deadline error
 	start := time.Now()
-	version, errVersion := Version(os.Args[0], "-test.run=^TestHelperHelpMessage$", "--")
-	if errVersion == nil || !strings.Contains(errVersion.Error(), "timed out") {
-		t.Errorf("Version() error = '%v', want = timeout error", errVersion)
+	version, errVersion := readVersion(ctx, os.Args[0], []string{"-test.run=^TestHelperHelpMessage$", "--"})
+	if !errors.Is(errVersion, context.DeadlineExceeded) {
+		t.Errorf("readVersion() error = '%v', want a deadline error", errVersion)
 	}
 	if version != "" {
 		t.Errorf("version = %q, want empty string", version)
