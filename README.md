@@ -12,7 +12,15 @@ GoSSLyze needs **SSLyze 7.0.x**, either as the frozen Windows executable or as a
 
 Call `gosslyze.CheckVersion()` once before scanning. It runs `--help` and returns an error if the installed SSLyze
 version is not compatible, so a scan does not run just to fail while parsing its result. `gosslyze.Version()` returns the
-installed version without checking it.
+installed version without checking it. Building the Go wrapper requires Go 1.20 or newer.
+
+`WithTarget(host, port)` accepts hostnames and IPv4 or IPv6 addresses. Use
+`WithTargetIp(hostname, port, ip)` to pin the connection address while retaining the name for SNI and
+DNS-based checks such as ECH. SSLyze uses the target hostname as SNI unless overridden with `WithSni`.
+
+`Run` returns usable scan results even if SSLyze writes warnings to stderr or exits nonzero after its TLSRef
+check. Process diagnostics are available in `HostResult.Stderr`. A deadline may return both a result and
+`ErrContextExpired` if SSLyze already wrote its JSON file.
 
 # Sample use
 GoSSLyze can be used on Windows and Linux, but it has to be initialized a bit differently.

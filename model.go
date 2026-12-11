@@ -19,6 +19,8 @@ type HostResult struct {
 	DateScansCompleted    UtcTime             `json:"date_scans_completed"`
 	DateScansStarted      UtcTime             `json:"date_scans_started"`
 	ComplianceTestDetails string              // Details of TLSRef's recommended config check
+	Stderr                string              `json:"-"` // Diagnostics written by the SSLyze process
+	DecodeWarnings        []string            `json:"-"` // Fields that could not be decoded
 }
 
 // ConnectivityError contains server errors
@@ -29,7 +31,9 @@ type ConnectivityError struct {
 
 // Scan results
 
+// Target holds SSLyze's findings for one server, including whether the connection could be established
 type Target struct {
+	DecodeWarnings         []string       `json:"-"` // Fields that could not be decoded
 	ConnectivityErrorTrace string         `json:"connectivity_error_trace"`
 	ConnectivityResult     Probing        `json:"connectivity_result"`
 	ConnectivityStatus     string         `json:"connectivity_status"`
@@ -38,6 +42,20 @@ type Target struct {
 	ScanStatus             string         `json:"scan_status"`
 	ServerLocation         ServerLocation `json:"server_location"`
 	UUID                   string         `json:"uuid"`
+}
+
+// UnmarshalJSON keeps readable sections of a server report if another section contains an unexpected value
+func (target *Target) UnmarshalJSON(data []byte) error {
+
+	// Define the same JSON fields without this method so the decoder cannot call it again
+	type jsonFields Target
+
+	// Read the available sections and record any fields that could not be decoded
+	warnings, errDecode := decodeScanFields(data, (*jsonFields)(target))
+	target.DecodeWarnings = warnings
+
+	// Let the caller handle data that could not be read as a JSON object
+	return errDecode
 }
 
 type NetworkConfig struct {
@@ -85,8 +103,10 @@ type StandardErrorStatus struct {
 	Status      string `json:"status"`
 }
 
+// CommandResults holds the findings and status of the checks SSLyze ran against a target
 type CommandResults struct {
-	IsCompliant          *bool                 // Compliant against TLSRef's recommended config, nil if the check was not performed
+	DecodeWarnings       []string              `json:"-"` // Commands whose results could not be decoded
+	IsCompliant          *bool                 // Whether the target met the TLSRef policy. Nil if SSLyze has no verdict.
 	CertInfo             *CertInfo             `json:"certificate_info"`
 	SupportedGroups      *SupportedGroups      `json:"supported_groups"`
 	EncryptedClientHello *EncryptedClientHello `json:"encrypted_client_hello"`
@@ -160,6 +180,20 @@ type CommandResults struct {
 	} `json:"tls_fallback_scsv"`
 }
 
+// UnmarshalJSON keeps the results of independent checks when one check reports an unreadable value
+func (commands *CommandResults) UnmarshalJSON(data []byte) error {
+
+	// Define the same JSON fields without this method so the decoder cannot call it again
+	type jsonFields CommandResults
+
+	// Read the result of each available check and record any fields that could not be decoded
+	warnings, errDecode := decodeScanFields(data, (*jsonFields)(commands))
+	commands.DecodeWarnings = warnings
+
+	// Let the caller handle data that could not be read as a JSON object
+	return errDecode
+}
+
 // Certificate Information
 
 type CertInfo struct {
@@ -169,15 +203,33 @@ type CertInfo struct {
 	Status      string         `json:"status"`
 }
 
+// CertInfoResult lists the certificate chains a server presented during the scan
 type CertInfoResult struct {
-	Deployments  []Deployment `json:"certificate_deployments"`
-	HostnameUsed string       `json:"hostname_used_for_server_name_indication"`
+	DecodeWarnings []string     `json:"-"`
+	Deployments    []Deployment `json:"certificate_deployments"`
+	HostnameUsed   string       `json:"hostname_used_for_server_name_indication"`
 
-	// Certificate retrieved without Server Name Indication, nil if the server did not return one
+	// Certificate chain received when the connection did not name a site (Server Name Indication)
 	DeploymentSniDisabled *Deployment `json:"certificate_deployment_with_sni_disabled"`
 }
 
+// UnmarshalJSON keeps readable certificate deployments if another part of this check is unreadable
+func (result *CertInfoResult) UnmarshalJSON(data []byte) error {
+
+	// Define the same JSON fields without this method so the decoder cannot call it again
+	type jsonFields CertInfoResult
+
+	// Read the available certificate findings and record any fields that could not be decoded
+	warnings, errDecode := decodeScanFields(data, (*jsonFields)(result))
+	result.DecodeWarnings = warnings
+
+	// Let the caller handle data that could not be read as a JSON object
+	return errDecode
+}
+
+// Deployment holds a certificate chain presented by the server and the results of validating it
 type Deployment struct {
+	DecodeWarnings    []string         `json:"-"`
 	StapleExtension   bool             `json:"leaf_certificate_has_must_staple_extension"`
 	IsLeafEv          bool             `json:"leaf_certificate_is_ev"`
 	SctsCount         int              `json:"leaf_certificate_signed_certificate_timestamps_count"`
@@ -190,6 +242,20 @@ type Deployment struct {
 	VerifiedCertChain *[]Certificate   `json:"verified_certificate_chain"`
 	SymantecDistrust  bool             `json:"verified_chain_has_legacy_symantec_anchor"`
 	HasSha1           bool             `json:"verified_chain_has_sha1_signature"`
+}
+
+// UnmarshalJSON keeps the usable details of a certificate chain when one field is unreadable
+func (deployment *Deployment) UnmarshalJSON(data []byte) error {
+
+	// Define the same JSON fields without this method so the decoder cannot call it again
+	type jsonFields Deployment
+
+	// Read the chain and validation findings and record any fields that could not be decoded
+	warnings, errDecode := decodeScanFields(data, (*jsonFields)(deployment))
+	deployment.DecodeWarnings = warnings
+
+	// Let the caller handle data that could not be read as a JSON object
+	return errDecode
 }
 
 type PathValidation struct {
@@ -318,11 +384,27 @@ type Protocol struct {
 	Result *CipherResult `json:"result"`
 }
 
+// CipherResult lists the encryption suites a server accepted or rejected for one TLS version
 type CipherResult struct {
+	DecodeWarnings    []string         `json:"-"`
 	AcceptedCiphers   []AcceptedCipher `json:"accepted_cipher_suites"`
 	RejectedCiphers   []RejectedCipher `json:"rejected_cipher_suites"`
 	SupportTlsVersion bool             `json:"is_tls_version_supported"`
 	TlsVersion        string           `json:"tls_version_used"`
+}
+
+// UnmarshalJSON keeps readable cipher suite entries when other scan fields are unreadable
+func (result *CipherResult) UnmarshalJSON(data []byte) error {
+
+	// Define the same JSON fields without this method so the decoder cannot call it again
+	type jsonFields CipherResult
+
+	// Read the available cipher suite results and record any fields that could not be decoded
+	warnings, errDecode := decodeScanFields(data, (*jsonFields)(result))
+	result.DecodeWarnings = warnings
+
+	// Let the caller handle data that could not be read as a JSON object
+	return errDecode
 }
 
 type RejectedCipher struct {
@@ -330,9 +412,82 @@ type RejectedCipher struct {
 	Error  string `json:"error_message"`
 }
 
+// AcceptedCipher describes an encryption suite the server accepted and any temporary key used in the handshake
 type AcceptedCipher struct {
 	Cipher       Cipher           `json:"cipher_suite"`
-	EphemeralKey EphemeralKeyInfo `json:"ephemeral_key"` // Optional!, but it's an interface
+	EphemeralKey EphemeralKeyInfo `json:"ephemeral_key"` // Nil if SSLyze supplied no readable key details
+}
+
+// UnmarshalJSON reads the accepted cipher suite first so missing or unreadable temporary key details cannot hide it
+func (accepted *AcceptedCipher) UnmarshalJSON(data []byte) error {
+
+	// Clear key details in case this value was used for a previous result
+	accepted.EphemeralKey = nil
+
+	// Read the suite and key as separate JSON fields because only the suite is required
+	var rawFields map[string]*json.RawMessage
+	if errFields := json.Unmarshal(data, &rawFields); errFields != nil {
+		return errFields
+	}
+
+	// Require a suite so every result identifies the encryption settings the server accepted
+	rawCipher, okCipher := rawFields["cipher_suite"]
+	if !okCipher {
+		return errors.New("cipher_suite field missing in AcceptedCipher")
+	}
+	if rawCipher == nil {
+		return errors.New("cipher_suite field is nil in AcceptedCipher")
+	}
+
+	// Decode the suite independently so later problems with the key cannot discard it
+	accepted.Cipher = Cipher{}
+	if errCipher := json.Unmarshal(*rawCipher, &accepted.Cipher); errCipher != nil {
+		return errCipher
+	}
+
+	// Keep the suite on its own when SSLyze did not supply a temporary key
+	rawKey := rawFields["ephemeral_key"]
+	if rawKey == nil {
+		return nil
+	}
+
+	// Inspect the key fields because SSLyze reports different details for different key exchange methods
+	var keyFields map[string]*json.RawMessage
+	if errKeyFields := json.Unmarshal(*rawKey, &keyFields); errKeyFields != nil {
+		return nil
+	}
+
+	// A prime and generator identify the finite-field form of Diffie-Hellman
+	var candidates []EphemeralKeyInfo
+	if hasKeyFields(keyFields, "prime", "generator") {
+		candidates = append(candidates, &DhKeyInfo{})
+	}
+
+	// An elliptic curve and two coordinates let us retain the full public point
+	if hasKeyFields(keyFields, "curve_name", "x", "y") {
+		candidates = append(candidates, &NistEcdhKeyInfo{})
+	}
+
+	// Keep the curve name when the two coordinates are missing or unreadable
+	if hasKeyFields(keyFields, "curve_name") {
+		candidates = append(candidates, &EcdhKeyInfo{})
+	}
+
+	// Fall back to the key type, size, and public bytes for an unfamiliar format
+	if hasKeyFields(keyFields, "type_name", "size", "public_bytes") {
+		candidates = append(candidates, &BaseKeyInfo{})
+	}
+
+	// Use the first candidate that decodes so we retain the most detailed readable key data
+	for _, key := range candidates {
+		if errKey := json.Unmarshal(*rawKey, key); errKey == nil {
+			accepted.EphemeralKey = key
+			return nil
+		}
+	}
+
+	// Return the accepted suite even when none of the key formats could be read
+	return nil
 }
 
 type Cipher struct {
@@ -368,121 +523,6 @@ type DhKeyInfo struct {
 	Generator []byte `json:"generator"`
 }
 
-// fieldsMatch checks for the existence of all the 'keys' in the map. The map also needs to have no other keys aside
-// from the provided ones.
-func fieldsMatch(m map[string]*json.RawMessage, keys ...string) bool {
-
-	// Remove keys that have null value
-	for key, elem := range m {
-		if elem == nil {
-			delete(m, key)
-		}
-	}
-	if len(m) != len(keys) {
-		return false
-	}
-	for _, k := range keys {
-
-		if _, ok := m[k]; !ok {
-			return false
-		}
-	}
-
-	return true
-}
-
-func (c *AcceptedCipher) UnmarshalJSON(data []byte) error {
-
-	// First, deserialize everything into a map of map
-	var rawMap map[string]*json.RawMessage
-	errUnmar := json.Unmarshal(data, &rawMap)
-	if errUnmar != nil {
-		return errUnmar
-	}
-
-	// Handle the cipher suite first
-	rawCipherData, ok := rawMap["cipher_suite"]
-	if !ok {
-		return errors.New("cipher_suite field missing in AcceptedCipher")
-	}
-	if rawCipherData == nil {
-		return errors.New("cipher_suite field is nil in AcceptedCipher")
-	}
-
-	c.Cipher = Cipher{}
-	errUnmar = json.Unmarshal(*rawCipherData, &c.Cipher)
-	if errUnmar != nil {
-		return errUnmar
-	}
-
-	// Handle the ephemeral key info
-	rawKeyData, ok := rawMap["ephemeral_key"]
-	if !ok {
-		c.EphemeralKey = nil
-		return nil
-	}
-	if rawKeyData == nil {
-		return nil
-	}
-	var rawKeyInfo map[string]*json.RawMessage
-	errUnmar = json.Unmarshal(*rawKeyData, &rawKeyInfo)
-	if errUnmar != nil {
-		return errUnmar
-	}
-
-	// See what fields exist in order to determine the concrete struct we want to unmarshal to.
-	// BaseKeyInfo
-	if fieldsMatch(rawKeyInfo, "type_name", "size", "public_bytes") {
-		base := &BaseKeyInfo{}
-		errUnmar := json.Unmarshal(*rawKeyData, base)
-		if errUnmar != nil {
-			return errUnmar
-		}
-		c.EphemeralKey = base
-		return nil
-	}
-
-	// EcdhKeyInfo
-	if fieldsMatch(rawKeyInfo, "type_name", "size", "public_bytes", "curve_name") {
-		ecdh := &EcdhKeyInfo{}
-		errUnmar := json.Unmarshal(*rawKeyData, ecdh)
-		if errUnmar != nil {
-			return errUnmar
-		}
-		c.EphemeralKey = ecdh
-		return nil
-	}
-
-	// NistEcdhKeyInfo
-	if fieldsMatch(rawKeyInfo, "type_name", "size", "public_bytes", "curve_name", "x", "y") {
-		nist := &NistEcdhKeyInfo{}
-		errUnmar := json.Unmarshal(*rawKeyData, nist)
-		if errUnmar != nil {
-			return errUnmar
-		}
-		c.EphemeralKey = nist
-		return nil
-	}
-
-	// DhKeyInfo
-	if fieldsMatch(rawKeyInfo, "type_name", "size", "public_bytes", "prime", "generator") {
-		dh := &DhKeyInfo{}
-		errUnmar := json.Unmarshal(*rawKeyData, dh)
-		if errUnmar != nil {
-			return errUnmar
-		}
-		c.EphemeralKey = dh
-		return nil
-	}
-
-	// Create a new unmarshal error as we could not find a matching type.
-	var e EphemeralKeyInfo
-	return &json.UnmarshalTypeError{
-		Value: string(data),
-		Type:  reflect.TypeOf(e),
-	}
-}
-
 // Session renegotiation & resumption
 
 type Renegotiation struct {
@@ -514,10 +554,11 @@ type HttpHeaders struct {
 	Hsts           *HstsHeader `json:"strict_transport_security_header"`
 }
 
+// HstsHeader describes the response header that tells browsers how long to require HTTPS for a site
 type HstsHeader struct {
-	Preload           bool `json:"preload"`
-	IncludeSubdomains bool `json:"include_subdomains"`
-	MaxAge            int  `json:"max_age"`
+	Preload           bool         `json:"preload"`
+	IncludeSubdomains bool         `json:"include_subdomains"`
+	MaxAge            *json.Number `json:"max_age"` // Duration in seconds, including zero. Nil if SSLyze could not read it.
 }
 
 type TlsEms struct {
@@ -572,4 +613,92 @@ func (ut *UtcTime) UnmarshalJSON(data []byte) error {
 func (ut *UtcTime) MarshalJSON() ([]byte, error) {
 	stamp := fmt.Sprintf("\"%s\"", ut.Time.Format(timeFormats[0]))
 	return []byte(stamp), nil
+}
+
+// hasKeyFields checks whether the key report supplies values for all of the requested properties
+func hasKeyFields(fields map[string]*json.RawMessage, names ...string) bool {
+
+	// Treat missing and null values alike because neither provides enough information for the key format
+	for _, name := range names {
+		if fields[name] == nil {
+			return false
+		}
+	}
+
+	// Use this key format when all of its required properties have values
+	return true
+}
+
+// decodeScanSlice keeps readable entries if one entry in a JSON array has an unexpected value
+func decodeScanSlice(raw json.RawMessage, sliceType reflect.Type) (reflect.Value, bool) {
+
+	// Read entries separately so one bad value cannot invalidate the entire list
+	var entries []json.RawMessage
+	if errEntries := json.Unmarshal(raw, &entries); errEntries != nil {
+		return reflect.Value{}, false
+	}
+
+	// Keep successfully decoded entries in their original order
+	decoded := reflect.MakeSlice(sliceType, 0, len(entries))
+	for _, entry := range entries {
+		element := reflect.New(sliceType.Elem())
+		if errElement := json.Unmarshal(entry, element.Interface()); errElement == nil {
+			decoded = reflect.Append(decoded, element.Elem())
+		}
+	}
+
+	// Return what could be read from the array
+	return decoded, true
+}
+
+// decodeScanFields decodes a report into a pointer to a struct. If the usual JSON decoder reports an error, this
+// function retries the fields separately and returns warnings for values it could not read.
+func decodeScanFields(data []byte, destination interface{}) ([]string, error) {
+
+	// Use Go's normal JSON decoder for reports whose values all match the expected types
+	if errDecode := json.Unmarshal(data, destination); errDecode == nil {
+		return nil, nil
+	}
+
+	// Read the report as an object of raw fields so each value can be tried independently
+	var rawFields map[string]json.RawMessage
+	if errFields := json.Unmarshal(data, &rawFields); errFields != nil {
+		return nil, errFields
+	}
+
+	// Clear partially decoded values so only findings recovered below reach the caller
+	value := reflect.ValueOf(destination).Elem()
+	value.Set(reflect.Zero(value.Type()))
+
+	// Walk the result struct so its JSON tags determine the fields to recover
+	var warnings []string
+	for i := 0; i < value.NumField(); i++ {
+
+		// Skip fields used only by Go and fields SSLyze did not include in the report
+		field := value.Type().Field(i)
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		raw, okField := rawFields[name]
+		if name == "" || name == "-" || !okField {
+			continue
+		}
+
+		// Read into a fresh value so an error cannot leave a misleading half-decoded finding
+		decoded := reflect.New(field.Type)
+		errField := json.Unmarshal(raw, decoded.Interface())
+		if errField == nil {
+			value.Field(i).Set(decoded.Elem())
+			continue
+		}
+
+		// Keep the warning even if some entries in the list can be recovered
+		warnings = append(warnings, fmt.Sprintf("%s: %s", name, errField))
+		if field.Type.Kind() == reflect.Slice {
+			if entries, okEntries := decodeScanSlice(raw, field.Type); okEntries {
+				value.Field(i).Set(entries)
+			}
+		}
+	}
+
+	// Return the warnings so callers can distinguish missing findings from unreadable values
+	return warnings, nil
 }

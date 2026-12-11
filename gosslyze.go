@@ -3,16 +3,20 @@ package gosslyze
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 )
 
+// ErrContextExpired indicates that the caller canceled the scan or its deadline passed
 var ErrContextExpired = errors.New("SSLyze scan context expired")
 
+// Scanner holds the SSLyze command, its arguments, and the context for the scan
 type Scanner struct {
 	ctx  context.Context // Context
 	path string          // Binary path
@@ -36,136 +40,100 @@ func NewScanner(sslyzePath string, args ...string) Scanner {
 	return scanner
 }
 
-func (s *Scanner) Run() (*HostResult, error) {
+// Run executes SSLyze and returns the findings it can read. If the scan is interrupted after SSLyze writes its
+// findings, Run returns them together with ErrContextExpired.
+func (scanner *Scanner) Run() (*HostResult, error) {
 
-	// Create temporary file.
-	tempFile, errCreate := os.CreateTemp("", "json_out")
-	if errCreate != nil {
-		return nil, fmt.Errorf("unable to create temporary file for JSON output: %v", errCreate)
+	// Reserve a separate JSON file for this run so scan findings stay separate from console output
+	tempFile, errTempFile := os.CreateTemp("", "sslyze-*.json")
+	if errTempFile != nil {
+		return nil, fmt.Errorf("could not create temporary SSLyze output: %w", errTempFile)
 	}
 
+	// Remove the file on every exit, including cancellation and startup errors
+	jsonPath := tempFile.Name()
 	defer func() {
-		_ = tempFile.Close()
-		_ = os.Remove(tempFile.Name())
+		_ = os.Remove(jsonPath)
 	}()
 
-	// Adapt file permissions
-	_ = tempFile.Chmod(0660)
+	// Close Go's file handle so the SSLyze process can open the file for writing
+	if errClose := tempFile.Close(); errClose != nil {
+		return nil, fmt.Errorf("could not close temporary SSLyze output: %w", errClose)
+	}
 
-	// Enable json output and let it be output to temporary file.
-	s.args = append(s.args, fmt.Sprintf("--json_out=%s", tempFile.Name()))
+	// Keep the output path local to this call so repeated runs can use the same scanner settings
+	args := append([]string(nil), scanner.args...)
+	args = append(args, "--json_out="+jsonPath)
 
-	// Prepare the command
-	cmd := exec.Command(s.path, s.args...)
+	// Stop the process when the scan is canceled. Limit how long Go waits if a child process keeps a console pipe open.
+	cmd := exec.CommandContext(scanner.ctx, scanner.path, args...)
+	cmd.WaitDelay = time.Second
 
-	// Force UTF-8 I/O to prevent UnicodeEncodeError on Windows agents with cp1252 as default code page.
-	// SSLyze (cx_Freeze frozen) may encounter non-cp1252 characters in certificate data and crash without this.
-	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
-
-	// Set output and error buffer
+	// Capture standard output for the TLS configuration check and standard error for warnings and errors
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
-	// Exec the command
-	errStart := cmd.Start()
-	if errStart != nil {
-		return nil, errStart
+	// Wait for SSLyze to finish writing before reading its output file
+	errRun := cmd.Run()
+
+	// Read the findings even after a nonzero exit. SSLyze may exit that way when a server fails its TLS policy check.
+	jsonOut, errJsonOut := os.ReadFile(jsonPath)
+	if errJsonOut != nil {
+
+		// Report cancellation if the scan was interrupted before its output could be read
+		if scanner.ctx.Err() != nil {
+			return nil, ErrContextExpired
+		}
+
+		// Report the file error when the scan was still active
+		return nil, fmt.Errorf("could not read SSLyze output: %w", errJsonOut)
 	}
 
-	// Make a goroutine to notify the select when the scan is done.
-	// The channel has to be buffered in order to allow the goroutine to finish when the ctx.Timeout is reached before
-	// the command finishes.
-	done := make(chan error, 1)
-	go func() {
-		done <- cmd.Wait()
-	}()
+	// Read the JSON findings and the TLS policy verdict printed on the console
+	result, errResult := Parse(jsonOut, stdout.String())
+	if errResult != nil {
 
-	// Check if scan finished or timed out
-	select {
-	case <-s.ctx.Done():
-
-		// Context was done before the scan was finished.
-		// The process is killed and a timeout error is returned.
-		_ = cmd.Process.Kill()
-		return nil, ErrContextExpired
-	case <-done:
-
-		// Scan finished before timeout.
-
-		// Read output JSON file
-		out, errRead := os.ReadFile(tempFile.Name())
-		if errRead != nil {
-			return nil, fmt.Errorf("unable to read JSON output file: %v", errRead)
+		// A canceled process may have left a partially written JSON file
+		if scanner.ctx.Err() != nil {
+			return nil, ErrContextExpired
 		}
 
-		// Check if scan threw errors
-		if stderr.Len() > 0 {
-
-			// Read stderr buffer
-			var stderrStr = strings.Trim(stderr.String(), " \t\n")
-
-			// Check for real errors, ignore UserWarning and CryptographyDeprecationWarning warnings in errors
-			var errs []string
-			var warn = false
-			for _, line := range strings.Split(stderrStr, "\n") {
-
-				// Replace tabs with spaces
-				l := strings.ReplaceAll(line, "\t", " ")
-
-				// Skip empty lines
-				if strings.ReplaceAll(l, " ", "") == "" {
-					continue
-				}
-
-				// Skip user warnings
-				if strings.Contains(l, " UserWarning:") {
-					warn = true
-					continue
-				}
-
-				// Skip deprecation warnings
-				if strings.Contains(l, " CryptographyDeprecationWarning:") {
-					warn = true
-					continue
-				}
-
-				// Skip unexpected value warnings
-				if strings.Contains(l, "Unexpected value ") { // Not an error, just a warning according to sslyze/plugins/http_headers_plugin.py
-					warn = true
-					continue
-				}
-
-				// Skip indented lines if they belong to a warning
-				if warn && strings.HasPrefix(l, "  ") {
-					continue
-				}
-
-				// Reset warning indicator flag
-				warn = false
-
-				// Append original line to errors
-				errs = append(errs, strings.Trim(line, " .\n\t"))
-			}
-
-			// Return stderr output if errors were contained
-			if len(errs) > 0 {
-				return nil, errors.New(strings.Join(errs, "\n")) // Nevertheless return whole stderr out for better debuggability
-			}
+		// Prefer the error stream for context. Some startup failures print their explanation to standard output.
+		details := strings.TrimSpace(stderr.String())
+		if details == "" {
+			details = strings.TrimSpace(stdout.String())
 		}
 
-		// Parse returned data
-		result, errParse := Parse(out, stdout.String())
-		if errParse != nil {
-			return nil, fmt.Errorf("unable to parse SSLyze output: %v", errParse)
+		// Report an execution failure if it explains why the scan produced no readable result
+		if errRun != nil {
+			return nil, fmt.Errorf("could not run SSLyze: %w: %s", errRun, details)
 		}
-		return result, nil
+
+		// Report the parsing failure if SSLyze exited successfully
+		return nil, fmt.Errorf("could not parse SSLyze output: %w: %s", errResult, details)
 	}
+
+	// Attach warnings separately so callers can see why an individual check may be incomplete
+	result.Stderr = strings.TrimSpace(stderr.String())
+
+	// Return the findings already written even if the scan was interrupted afterward
+	if scanner.ctx.Err() != nil {
+		return result, ErrContextExpired
+	}
+
+	// Return the readable findings with any diagnostics attached
+	return result, nil
 }
 
-// WithTarget sets the target for the scanner.
-func (s *Scanner) WithTarget(target string, port int) {
-	s.args = append(s.args, fmt.Sprintf("%s:%d", target, port))
+// WithTarget adds a hostname or IP address and port. IPv6 addresses may be passed with or without brackets.
+func (scanner *Scanner) WithTarget(target string, port int) {
+	scanner.withTarget(target, port, nil)
+}
+
+// WithTargetIp adds a target whose connection goes to a specific IP address. SSLyze still uses the hostname
+// for DNS checks and to tell the server which site to present. A nil IP lets SSLyze resolve the hostname.
+func (scanner *Scanner) WithTargetIp(hostname string, port int, ip net.IP) {
+	scanner.withTarget(hostname, port, ip)
 }
 
 // WithContext adds a context to the scanner, to make it cancellable and able to time out.
@@ -366,60 +334,95 @@ func (s *Scanner) WithEms() {
 	s.args = append(s.args, "--ems")
 }
 
-// Parse converts SSLyze json output to internal data structure
+// withTarget formats the server name, port, and optional connection IP for the SSLyze command line
+func (scanner *Scanner) withTarget(hostname string, port int, ip net.IP) {
+
+	// Remove any existing IPv6 brackets because JoinHostPort adds them when needed
+	if strings.HasPrefix(hostname, "[") && strings.HasSuffix(hostname, "]") {
+		hostname = hostname[1 : len(hostname)-1]
+	}
+
+	// Build the target in SSLyze's host:port format
+	endpoint := net.JoinHostPort(hostname, strconv.Itoa(port))
+
+	// Add the connection address in braces so SSLyze can use the hostname for its checks
+	if ip != nil {
+		endpoint += "{" + ip.String() + "}"
+	}
+
+	// Pass the full target as a single command-line argument
+	scanner.args = append(scanner.args, endpoint)
+}
+
+// Parse combines SSLyze's JSON findings with the TLS policy verdict from its console output
 func Parse(jsonOut []byte, stdOut string) (*HostResult, error) {
+
+	// Decode the scan results and collect any warnings about fields that could not be read
 	result := &HostResult{}
+	warnings, errDecode := decodeScanFields(jsonOut, result)
+	if errDecode != nil {
+		return nil, errDecode
+	}
+	result.DecodeWarnings = warnings
 
-	// Try to parse the output data to internal structure
-	errUnmarshal := json.Unmarshal(jsonOut, result)
-
-	// Parse the TLS config check, this behavior can be removed once the check's results are recorded in the JSON output.
+	// SSLyze prints the outcome of its check against the TLSRef recommendations only on the console
 	startIdx := strings.Index(stdOut, "COMPLIANCE AGAINST TLS CONFIGURATION")
 	if startIdx != -1 {
+
+		// Save the policy check details so callers can see the reasons behind the verdict
 		checkResult := stdOut[startIdx:]
 		result.ComplianceTestDetails = checkResult
-		for i, host := range result.Targets {
+
+		// Match each verdict to the correct host and port
+		for i, target := range result.Targets {
 			result.Targets[i].ScanResult.IsCompliant = parseCompliance(
 				checkResult,
-				host.ServerLocation.Hostname,
-				host.ServerLocation.Port,
+				target.ServerLocation.Hostname,
+				target.ServerLocation.Port,
 			)
 		}
 	}
 
-	if errUnmarshal != nil {
-		fmt.Println(errUnmarshal)
-		return nil, errUnmarshal
-	}
-
-	// Refuse output of SSLyze versions this wrapper's data model was not built for
-	errVersion := verifyVersion(result.Version)
-	if errVersion != nil {
+	// Verify that the report came from an SSLyze version whose fields this wrapper understands
+	if errVersion := verifyVersion(result.Version); errVersion != nil {
 		return nil, errVersion
 	}
+
+	// Return the findings together with any available policy verdicts
 	return result, nil
 }
 
-// parseCompliance extracts the verdict of the TLS config check for a target from the compliance section of SSLyze's
-// output. It returns nil if the section contains no verdict for the target, e.g. because the check is disabled.
+// parseCompliance reports whether SSLyze found that a target met the TLS policy. A nil result means the check did
+// not reach a verdict or was disabled.
 func parseCompliance(checkResult string, hostname string, port int) *bool {
 
-	// Search the verdict line of the target, which looks like 'domain.tld:443: OK - Compliant.'
+	// Match SSLyze's console label, for example 'domain.tld:443: OK - Compliant.'
 	prefix := fmt.Sprintf("%s:%d: ", hostname, port)
 	for _, line := range strings.Split(checkResult, "\n") {
+
+		// Skip headings, explanations, and results for other targets
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, prefix) {
 			continue
 		}
 
-		// Translate the verdict. Errors during the check do not count as compliant.
+		// Read only explicit pass and fail verdicts. SSLyze prints ERROR when a required check could not finish.
 		verdict := strings.TrimPrefix(line, prefix)
-		isCompliant := strings.HasPrefix(verdict, "OK")
-		if isCompliant || strings.HasPrefix(verdict, "FAILED") || strings.HasPrefix(verdict, "ERROR") {
-			return &isCompliant
+		switch {
+		case strings.HasPrefix(verdict, "OK -"):
+
+			// Record that the server met the policy
+			compliant := true
+			return &compliant
+
+		case strings.HasPrefix(verdict, "FAILED -"):
+
+			// Record that the scan found a policy violation
+			compliant := false
+			return &compliant
 		}
 	}
 
-	// Return nil as the target has no verdict
+	// Leave the verdict unknown when the report has no explicit pass or fail for this target
 	return nil
 }
